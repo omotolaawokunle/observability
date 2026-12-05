@@ -19,7 +19,9 @@ final class RouteLabelResolver
 
         $name = $route->getName();
 
-        if (is_string($name) && $name !== '') {
+        // When routes are cached, Laravel names each unnamed route "generated::<random>", and the random
+        // part changes on every deploy. Use the route's URI for those, so the label stays the same.
+        if (is_string($name) && $name !== '' && ! str_starts_with($name, 'generated::')) {
             return $name;
         }
 
