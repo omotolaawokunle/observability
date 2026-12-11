@@ -48,6 +48,7 @@ class ObservabilityServiceProvider extends ServiceProvider
         ]);
 
         $this->registerLokiChannel();
+        $this->registerLokiFlushing();
         $this->registerMetricsRoute();
         $this->registerQueueMetrics();
 
@@ -81,6 +82,34 @@ class ObservabilityServiceProvider extends ServiceProvider
 
             return $manager;
         });
+    }
+
+    /**
+     * Loki lines are buffered; push them when a request, job or command finishes so a
+     * long-running worker does not hold them until it exits.
+     */
+    protected function registerLokiFlushing(): void
+    {
+        if (! config('observability.loki.enabled')) {
+            return;
+        }
+
+        $flush = fn () => LokiHandler::flushAll();
+
+        $this->app->terminating($flush);
+
+        foreach ([
+            \Illuminate\Queue\Events\JobProcessed::class,
+            \Illuminate\Queue\Events\JobFailed::class,
+            \Illuminate\Queue\Events\JobExceptionOccurred::class,
+            \Illuminate\Queue\Events\JobReleasedAfterException::class,
+            \Illuminate\Console\Events\CommandFinished::class,
+            \Illuminate\Console\Events\ScheduledTaskFinished::class,
+        ] as $event) {
+            $this->app['events']->listen($event, $flush);
+        }
+
+        register_shutdown_function($flush);
     }
 
     protected function registerMetricsRoute(): void
