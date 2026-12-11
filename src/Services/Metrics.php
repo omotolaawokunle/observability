@@ -28,7 +28,7 @@ class Metrics
                 'laravel',
                 'queue_jobs_total',
                 'Total queue jobs processed',
-                ['project', 'job', 'status']
+                ['project', 'job_class', 'status']
             )
             ->inc([config('observability.project'), $jobClass, $status]);
     }
@@ -40,7 +40,7 @@ class Metrics
                 'laravel',
                 'queue_job_duration_seconds',
                 'Queue job processing duration',
-                ['project', 'job'],
+                ['project', 'job_class'],
                 [0.1, 0.5, 1, 5, 10, 30, 60, 300]
             )
             ->observe($seconds, [config('observability.project'), $jobClass]);
