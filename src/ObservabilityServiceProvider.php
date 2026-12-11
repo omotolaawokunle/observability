@@ -27,10 +27,10 @@ class ObservabilityServiceProvider extends ServiceProvider
                 return new CollectorRegistry(new PrometheusInMemory());
             }
 
-            PrometheusRedis::setDefaultOptions(array_merge(
-                config('observability.metrics.redis'),
-                ['prefix' => 'obs:' . config('observability.project') . ':']
-            ));
+            // promphp ignores a "prefix" connection option, so without setPrefix every app
+            // sharing a Redis database wrote to the same PROMETHEUS_ keys and saw each other's metrics.
+            PrometheusRedis::setDefaultOptions(config('observability.metrics.redis'));
+            PrometheusRedis::setPrefix('obs:' . config('observability.project') . ':');
 
             return new CollectorRegistry(new PrometheusRedis());
         });
