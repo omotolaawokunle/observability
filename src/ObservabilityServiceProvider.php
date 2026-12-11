@@ -11,6 +11,13 @@ use Prometheus\Storage\Redis as PrometheusRedis;
 
 class ObservabilityServiceProvider extends ServiceProvider
 {
+    /**
+     * Start times of jobs this worker is running, keyed by job, in hrtime nanoseconds.
+     *
+     * @var array<string, int>
+     */
+    protected array $jobStartedAt = [];
+
     public function register(): void
     {
         $this->mergeConfigFrom(__DIR__ . '/config/observability.php', 'observability');
@@ -89,18 +96,44 @@ class ObservabilityServiceProvider extends ServiceProvider
             return;
         }
 
-        $this->app['events']->listen(\Illuminate\Queue\Events\JobProcessed::class, function ($event) {
-            $metrics = $this->app->make(Services\Metrics::class);
-            $jobClass = $event->job->resolveName();
+        $this->app['events']->listen(\Illuminate\Queue\Events\JobProcessing::class, function ($event) {
+            $this->jobStartedAt[$this->jobKey($event->job)] = hrtime(true);
+        });
 
-            $metrics->queueJobProcessed($jobClass, 'success');
+        $this->app['events']->listen(\Illuminate\Queue\Events\JobProcessed::class, function ($event) {
+            // A job that calls fail() itself has already been recorded by JobFailed.
+            if (! $event->job->hasFailed()) {
+                $this->recordJob($event->job, 'success');
+            }
         });
 
         $this->app['events']->listen(\Illuminate\Queue\Events\JobFailed::class, function ($event) {
-            $metrics = $this->app->make(Services\Metrics::class);
-            $jobClass = $event->job->resolveName();
-
-            $metrics->queueJobProcessed($jobClass, 'failed');
+            $this->recordJob($event->job, 'failed');
         });
+
+        // A thrown exception that leads to a retry ends the attempt without either event above.
+        $this->app['events']->listen(\Illuminate\Queue\Events\JobExceptionOccurred::class, function ($event) {
+            unset($this->jobStartedAt[$this->jobKey($event->job)]);
+        });
+    }
+
+    protected function recordJob(\Illuminate\Contracts\Queue\Job $job, string $status): void
+    {
+        $metrics = $this->app->make(Services\Metrics::class);
+        $jobClass = $job->resolveName();
+
+        $metrics->queueJobProcessed($jobClass, $status);
+
+        $key = $this->jobKey($job);
+
+        if (isset($this->jobStartedAt[$key])) {
+            $metrics->queueJobDuration($jobClass, (hrtime(true) - $this->jobStartedAt[$key]) / 1e9);
+            unset($this->jobStartedAt[$key]);
+        }
+    }
+
+    protected function jobKey(\Illuminate\Contracts\Queue\Job $job): string
+    {
+        return $job->getConnectionName().':'.($job->uuid() ?? $job->getJobId());
     }
 }
